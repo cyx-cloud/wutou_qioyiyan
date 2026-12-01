@@ -28,7 +28,17 @@ import requests
 
 import codomo
 
-LIST_URL = "https://codomo.eu/homes/nl/en?city=eindhoven&publish_mode=direct_booking"
+# One list page with both cities. Each home's card says its city, which decides the
+# station for the travel time and the "· Den Bosch" tag in the messages.
+LIST_URL = "https://codomo.eu/homes/nl/en?city=eindhoven%2Cden-bosch&publish_mode=direct_booking"
+CITIES = {
+    "eindhoven": {"name": "Eindhoven", "geo": "Eindhoven", "names": {"eindhoven"},
+                  "station": (51.4434, 5.4797), "cs": "CS"},
+    "den-bosch": {"name": "Den Bosch", "geo": "'s-Hertogenbosch",   # Nominatim's name
+                  "names": {"den bosch", "'s-hertogenbosch", "s-hertogenbosch", "'s hertogenbosch"},
+                  "station": (51.6905, 5.2936), "cs": "Den Bosch CS"},
+}
+MONITOR = "Rental monitor"
 SITE = "https://codomo.eu"
 MAX_RENT = 1100            # basic rent, without service costs
 MAX_HOME_MESSAGES = 5      # per run; more new homes -> one summary line
@@ -37,10 +47,9 @@ MAX_PAGES = 6
 STATE_FILE = Path(__file__).with_name("state.json")
 USER_AGENT = "personal-rental-monitor/1.0 (one request per run)"
 
-# Travel time to Eindhoven Centraal, free OpenStreetMap services, no API key:
+# Travel time to the city's central station, free OpenStreetMap services, no API key:
 #   Nominatim (address -> coordinates), max 1 request per second
 #   routing.openstreetmap.de (FOSSGIS OSRM), bike and foot profiles
-EINDHOVEN_CS = (51.4434, 5.4797)   # lat, lon of the station entrance
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 ROUTER = "https://routing.openstreetmap.de/routed-{mode}/route/v1/{mode}/{a};{b}"
 GEO_USER_AGENT = "personal-rental-monitor/1.0 (travel time for a few homes per day)"
@@ -120,9 +129,9 @@ def read_homes() -> tuple[list[codomo.Card], list[str]]:
     not_direct = [c for c in homes if not c.direct]
     if not_direct:
         warnings.append(f"⚠️ {len(not_direct)} homes are not 'book directly'")
-    other_city = [c for c in homes if c.city and c.city.lower() != "eindhoven"]
+    other_city = [c for c in homes if c.city and city_of(c) is None]
     if other_city:
-        warnings.append(f"⚠️ {len(other_city)} homes are not in Eindhoven")
+        warnings.append(f"⚠️ {len(other_city)} homes are not in Eindhoven or Den Bosch")
     return homes, warnings
 
 
@@ -215,13 +224,28 @@ def geocode(street: str, city: str) -> tuple[float, float] | None:
     return float(hits[0]["lat"]), float(hits[0]["lon"])
 
 
+def city_slug(c: codomo.Card) -> str | None:
+    """"eindhoven" or "den-bosch" from the card's city; None for anything else.
+    A card without a city counts as Eindhoven (as before)."""
+    name = (c.city or "Eindhoven").strip().lower()
+    for slug, cfg in CITIES.items():
+        if name in cfg["names"]:
+            return slug
+    return None
+
+
+def city_of(c: codomo.Card) -> dict | None:
+    slug = city_slug(c)
+    return CITIES[slug] if slug else None
+
+
 def find_place(c: codomo.Card, places: dict) -> dict:
     """Coordinates of a home, cached in state.json so each address is looked up once.
     "rough" = only the street was found, not the house number."""
     key = f"{c.name}, {c.city or 'Eindhoven'}"
     if key in places:
         return places[key]
-    city = c.city or "Eindhoven"
+    city = (city_of(c) or {}).get("geo") or c.city or "Eindhoven"
     place = {"lat": None, "lon": None, "rough": False}
     point = geocode(c.name, city)
     if point is None:
@@ -236,8 +260,8 @@ def find_place(c: codomo.Card, places: dict) -> dict:
     return place
 
 
-def minutes_to_cs(lat: float, lon: float, mode: str) -> int:
-    url = ROUTER.format(mode=mode, a=f"{lon},{lat}", b=f"{EINDHOVEN_CS[1]},{EINDHOVEN_CS[0]}")
+def minutes_to_cs(lat: float, lon: float, mode: str, station: tuple[float, float]) -> int:
+    url = ROUTER.format(mode=mode, a=f"{lon},{lat}", b=f"{station[1]},{station[0]}")
     r = requests.get(url, params={"overview": "false"},
                      headers={"User-Agent": GEO_USER_AGENT}, timeout=20)
     r.raise_for_status()
@@ -248,17 +272,20 @@ def minutes_to_cs(lat: float, lon: float, mode: str) -> int:
 
 
 def travel_line(c: codomo.Card, places: dict) -> str:
+    city = city_of(c)
+    if city is None:
+        return f"⚠️ City {c.city!r}: no station known"
     try:
         place = find_place(c, places)
         if place["lat"] is None:
             return "⚠️ Address not found on map"
-        bike = minutes_to_cs(place["lat"], place["lon"], "bike")
-        walk = minutes_to_cs(place["lat"], place["lon"], "foot")
+        bike = minutes_to_cs(place["lat"], place["lon"], "bike", city["station"])
+        walk = minutes_to_cs(place["lat"], place["lon"], "foot", city["station"])
     except (requests.RequestException, ValueError, KeyError) as e:
         print(f"Travel time failed for {c.name}: {type(e).__name__} {e}")
-        return "⚠️ Time to CS unknown"
+        return f"⚠️ Time to {city['cs']} unknown"
     rough = "≈" if place["rough"] else ""
-    return f"🚲 {rough}{bike} min · 🚶 {rough}{walk} min to CS"
+    return f"🚲 {rough}{bike} min · 🚶 {rough}{walk} min to {city['cs']}"
 
 
 # ---------------------------------------------------------------- message text
@@ -280,21 +307,35 @@ def nice_day(iso: str) -> str:
         return iso or "?"
 
 
+def city_tag(c: codomo.Card) -> str:
+    """ · Den Bosch" for homes outside Eindhoven, nothing for Eindhoven (as before)."""
+    slug = city_slug(c)
+    if slug == "eindhoven":
+        return ""
+    return f" · {CITIES[slug]['name'] if slug else c.city}"
+
+
+def furnishing_line(c: codomo.Card) -> str:
+    """Fully furnished / Semi furnished / Unfurnished, as the list card says it."""
+    return f"🛋️ {c.finishing}" if c.finishing else "⚠️ Furnishing not found"
+
+
 def quick_text(c: codomo.Card) -> str:
     """The first, fast message: only what the list page already says, plus the link."""
-    lines = ["🆕 New home", f"🏠 {c.name or c.key}"]
+    lines = [f"🆕 New home{city_tag(c)}", f"🏠 {c.name or c.key}"]
     if c.rent is None:
         lines.append("⚠️ Rent not found")
     elif c.extra is not None:
         lines.append(f"💶 {euro(c.rent)} + {euro(c.extra)} costs")
     else:
         lines.append(f"💶 {euro(c.rent)}/month")
+    lines.append(furnishing_line(c))
     lines.append(f"{SITE}{c.path}")
     return "\n".join(lines)
 
 
 def home_text(c: codomo.Card, places: dict) -> str:
-    lines = [f"🏠 {c.name or c.key}"]
+    lines = [f"🏠 {c.name or c.key}{city_tag(c)}"]
     if c.building:
         lines.append(f"🏢 {c.building}")
     if c.rent is None:
@@ -314,6 +355,7 @@ def home_text(c: codomo.Card, places: dict) -> str:
     size = " · ".join(x for x in [f"{c.area} m²" if c.area else "⚠️ m² ?",
                                   c.bedrooms_label or "⚠️ bedrooms ?", floor] if x)
     lines.append(f"📐 {size}")
+    lines.append(furnishing_line(c))
     lines.append(travel_line(c, places))
     if c.available_from:
         lines.append(f"📅 From {nice_day(c.available_from)}")
@@ -447,9 +489,16 @@ TRIAL_TEMPLATE = "https://webhooks.twilio.com/v1/Voice/Template/voice_text_to_sp
 def call_text(homes: list[codomo.Card]) -> str:
     first = homes[0]
     rent = f", {first.rent:.0f} euro" if first.rent is not None else ""
+    tags = {city_tag(c) for c in homes}
+    if tags == {""}:
+        where = ""                              # all in Eindhoven: as before
+    elif len(tags) == 1:
+        where = f" in {tags.pop()[3:]}"         # " · Den Bosch" -> " in Den Bosch"
+    else:
+        where = " in Eindhoven and Den Bosch"
     if len(homes) == 1:
-        return f"New Codomo home. {first.name}{rent}. Check WhatsApp."
-    return f"{len(homes)} new Codomo homes. For example {first.name}{rent}. Check WhatsApp."
+        return f"New Codomo home{where}. {first.name}{rent}. Check WhatsApp."
+    return f"{len(homes)} new Codomo homes{where}. For example {first.name}{rent}. Check WhatsApp."
 
 
 # ---------------------------------------------------------------- state
@@ -475,7 +524,7 @@ def test_run() -> int:
         send(f"🧪 Test failed\n⚠️ {p.text}")
         return 0
     cheap = sorted([c for c in homes if c.rent is not None and c.rent <= MAX_RENT], key=lambda c: c.rent)
-    print(f"TEST RUN (state.json not changed). Read {len(homes)} homes: "
+    print(f"TEST RUN ({STATE_FILE.name} not changed). Read {len(homes)} homes: "
           + ", ".join(f"{c.key} {euro(c.rent)}" for c in homes))
     print(f"{len(cheap)} with rent <= {euro(MAX_RENT)}")
     send("\n".join([f"🧪 Test, real data",
@@ -511,17 +560,39 @@ def main() -> int:
     except Problem as p:
         print(f"PROBLEM [{p.kind}]: {p.text}")
         if state.get("problem") != p.kind:      # warn once per kind, not every run
-            send(f"⚠️ Rental monitor\n{p.text}\nI keep trying.")
+            send(f"⚠️ {MONITOR}\n{p.text}\nI keep trying.")
             state["problem"] = p.kind
             save_state(state)
         return 0
 
     print(f"Read {len(homes)} homes: " + ", ".join(f"{c.key} {euro(c.rent)}" for c in homes))
     if state.get("problem"):
-        send("✅ Rental monitor works again")
+        send(f"✅ {MONITOR} works again")
         state["problem"] = None
 
     seen: dict = state["seen"]
+    # A city added to LIST_URL later (Den Bosch, Dec 2026): its homes listed on the first
+    # run are not "new" for me. Show them once like a first run (no call), then go on.
+    watched = set(state.get("cities") or (["eindhoven"] if state.get("started") else []))
+    joining = [s for s in CITIES if s not in watched] if not first_run else []
+    if joining:
+        intro = [c for c in homes if c.key not in seen and city_slug(c) in joining]
+        intro_cheap = sorted([c for c in intro if c.rent is not None and c.rent <= MAX_RENT],
+                             key=lambda c: c.rent)
+        names = " and ".join(CITIES[s]["name"] for s in joining)
+        send("\n".join([f"✅ {MONITOR} now also watches {names}",
+                         f"{len(intro)} homes listed there now",
+                         f"{len(intro_cheap)} with rent ≤ {euro(MAX_RENT)}"]))
+        shown = 0
+        for c in intro_cheap:
+            if shown >= MAX_HOME_MESSAGES:
+                break
+            if not employed_only(c):
+                send(home_text(c, state.setdefault("places", {})))
+                shown += 1
+        for c in intro:
+            seen[c.key] = {"first": stamp, "name": c.name}
+    state["cities"] = sorted(CITIES)
     new = [c for c in homes if c.key not in seen]
     cheap = [c for c in new if c.rent is None or c.rent <= MAX_RENT]   # unknown rent: show it
     pricey = [c for c in new if c.rent is not None and c.rent > MAX_RENT]
@@ -539,7 +610,7 @@ def main() -> int:
             to_send.append(c)
 
     if first_run:
-        head = [f"✅ Rental monitor started",
+        head = [f"✅ {MONITOR} started",
                 f"{len(homes)} homes listed now",
                 f"{len(cheap)} with rent ≤ {euro(MAX_RENT)}"]
         send("\n".join(head + warnings))
@@ -558,7 +629,7 @@ def main() -> int:
             send(quick_text(c))
 
     if warnings and new and not first_run:
-        send("\n".join(["Rental monitor"] + warnings))
+        send("\n".join([MONITOR] + warnings))
 
     # 3) Full details a few seconds later (who can book, energy label, travel times).
     sent = []
