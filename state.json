@@ -7,6 +7,19 @@
   }
  },
  "problem": null,
- "seen": {},
+ "seen": {
+  "kastanjelaan-1-244": {
+   "first": "2026-12-01T10:37",
+   "name": "Kastanjelaan 1-244"
+  },
+  "kastanjelaan-1-266": {
+   "first": "2026-12-01T10:37",
+   "name": "Kastanjelaan 1-266"
+  },
+  "victoriapark-527": {
+   "first": "2026-12-01T10:37",
+   "name": "Victoriapark 527"
+  }
+ },
  "started": true
 }
