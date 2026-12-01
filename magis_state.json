@@ -1,6 +1,8 @@
 {
- "available": {},
+ "available": {
+  "the-city/The%20Cozy%20Nest": "2026-12-01T12:34"
+ },
  "places": {},
- "problem": "changed",
+ "problem": null,
  "started": true
 }
