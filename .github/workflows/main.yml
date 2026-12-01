@@ -35,7 +35,7 @@ jobs:
         run: |
           code=$(curl -s -m 10 -o /dev/null -w "%{http_code}" \
             -A "personal-rental-monitor/1.0 (one request per run)" \
-            "https://codomo.eu/homes/nl/en?city=eindhoven&publish_mode=direct_booking" || true)
+            "https://codomo.eu/homes/nl/en?city=eindhoven%2Cden-bosch&publish_mode=direct_booking" || true)
           echo "Codomo answered HTTP $code"
           if [ "$code" = "200" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
