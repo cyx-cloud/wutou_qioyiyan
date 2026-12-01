@@ -40,7 +40,7 @@ CITIES = {
 }
 MONITOR = "Rental monitor"
 SITE = "https://codomo.eu"
-MAX_RENT = 1100            # basic rent, without service costs
+MAX_RENT = 1200            # basic rent, without service costs
 MAX_HOME_MESSAGES = 5      # per run; more new homes -> one summary line
 PAGE_SIZE = 25             # Codomo shows 25 homes per list page
 MAX_PAGES = 6
