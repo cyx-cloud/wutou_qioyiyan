@@ -1,4 +1,8 @@
 {
+ "cities": [
+  "den-bosch",
+  "eindhoven"
+ ],
  "places": {
   "Victoriapark 472, Eindhoven": {
    "lat": 51.4403326,
