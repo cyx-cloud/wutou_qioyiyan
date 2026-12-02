@@ -11,6 +11,11 @@
   }
  },
  "problem": null,
- "seen": {},
+ "seen": {
+  "frederik-van-eedenplein-150": {
+   "first": "2026-12-02T10:32",
+   "name": "Frederik van Eedenplein 150"
+  }
+ },
  "started": true
 }
