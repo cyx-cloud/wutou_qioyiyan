@@ -1,6 +1,14 @@
 {
- "available": {},
- "places": {},
+ "available": {
+  "boschdijk/34M": "2026-12-02T10:24"
+ },
+ "places": {
+  "Boschdijk 26, Eindhoven": [
+   51.4455438,
+   5.4713908,
+   false
+  ]
+ },
  "problem": null,
  "started": true
 }
