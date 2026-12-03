@@ -37,7 +37,7 @@ from urllib.parse import unquote
 import requests
 
 from rental_monitor import call, send   # rental_monitor itself is unchanged
-from rental_monitor import GEO_USER_AGENT, ROUTER, geocode
+from rental_monitor import GEO_USER_AGENT, ROUTER, geocode, load_blocklist
 
 SITE = "https://magisrealestate.com"
 LIST_URL = SITE + "/for-rent"
@@ -294,6 +294,10 @@ def main() -> int:
             state["problem"] = p.kind
             save_state(state)
         return 0
+    blocked = load_blocklist()
+    if skipped := [u for u in units if u.lower() in blocked]:
+        print("Blocklist, skipped: " + ", ".join(skipped))
+        units = [u for u in units if u not in skipped]
     print(f"Watching {watched_building()}: {units or 'none'}")
 
     if test:
