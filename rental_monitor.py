@@ -45,6 +45,28 @@ MAX_HOME_MESSAGES = 5      # per run; more new homes -> one summary line
 PAGE_SIZE = 25             # Codomo shows 25 homes per list page
 MAX_PAGES = 6
 STATE_FILE = Path(__file__).with_name("state.json")
+# Homes I never want to hear about again (Codomo and Magis). One per line: paste the link
+# from the message, or just its last part. "#" starts a comment. Edit it on GitHub.
+BLOCKLIST_FILE = Path(__file__).with_name("blocklist.txt")
+
+
+def home_id(text: str) -> str:
+    """Link or ID -> the ID used in the monitors.
+    Codomo: last part of the link ("kastanjelaan-1-266").
+    Magis: "building/unit" after /for-rent/ ("the-general/28S")."""
+    t = text.strip().split("#")[0].strip().split("?")[0].rstrip("/")
+    if "/for-rent/" in t:
+        return t.split("/for-rent/", 1)[1].lower()
+    if "://" in t or t.startswith("/homes/"):
+        return t.rsplit("/", 1)[-1].lower()
+    return t.lower()
+
+
+def load_blocklist() -> set[str]:
+    if not BLOCKLIST_FILE.exists():
+        return set()
+    ids = {home_id(line) for line in BLOCKLIST_FILE.read_text(encoding="utf-8").splitlines()}
+    return {i for i in ids if i}
 USER_AGENT = "personal-rental-monitor/1.0 (one request per run)"
 
 # Travel time to the city's central station, free OpenStreetMap services, no API key:
@@ -414,6 +436,111 @@ def send_telegram(text: str) -> None:
     time.sleep(1)   # Telegram: max about 1 message per second to one chat
 
 
+# ---------------------------------------------------------------- Telegram commands
+# Reply to the bot (or just send it):  /block <link or ID>   /unblock <link or ID>   /blocklist
+# /clearblocklist removes every home (the answer lists them, to copy back if needed).
+# "/block" as a reply to a monitor message blocks the home in that message.
+# Read once per Codomo run (getUpdates); the Magis monitor only reads blocklist.txt.
+
+LINK = re.compile(r"https?://\S+")
+COMMANDS = [   # shown by /help and in Telegram's "/" menu
+    ("block", "Block a home: reply to its message, or /block <link>"),
+    ("unblock", "Unblock a home: /unblock <link or ID>"),
+    ("blocklist", "Show all blocked homes"),
+    ("clearblocklist", "Remove every home from the blocklist"),
+    ("help", "Show what I can do"),
+]
+MENU_VERSION = 1   # raise this after changing COMMANDS, so the menu is sent again
+
+
+def help_text() -> str:
+    return "\n".join(["🤖 Rental monitor commands", ""]
+                     + [f"/{c} · {d}" for c, d in COMMANDS]
+                     + ["", "Answers come with the next monitor run (a few minutes)."])
+
+
+def ids_in(text: str) -> list[str]:
+    """Home IDs from links in a text, or from bare words after the command."""
+    links = LINK.findall(text or "")
+    if links:
+        return [home_id(u) for u in links if "codomo" in u or "magis" in u or "/homes/" in u]
+    words = (text or "").split()[1:]          # drop "/block"
+    return [home_id(w) for w in words if not w.startswith("#")]
+
+
+def write_blocklist_change(add: list[str], remove: list[str]) -> None:
+    lines = BLOCKLIST_FILE.read_text(encoding="utf-8").splitlines() if BLOCKLIST_FILE.exists() else []
+    if remove:
+        lines = [ln for ln in lines if home_id(ln) not in remove]
+    have = {home_id(ln) for ln in lines}
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    lines += [f"{i}   # blocked from Telegram {stamp}" for i in add if i not in have]
+    BLOCKLIST_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def telegram_commands(state: dict) -> None:
+    """Handle /block, /unblock and /blocklist sent to the bot since the last run.
+    Never stops the monitor: any problem is only printed."""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat:
+        return
+    try:
+        r = requests.get(f"https://api.telegram.org/bot{token}/getUpdates",
+                         params={"offset": state.get("tg_offset", 0), "timeout": 0,
+                                 "allowed_updates": '["message"]'}, timeout=20)
+        data = r.json()
+    except (requests.RequestException, ValueError) as e:
+        print(f"Telegram commands: can't read ({type(e).__name__})")
+        return
+    if not data.get("ok"):
+        # 409 = this bot has a webhook (it is used by another app): leave it alone
+        print(f"Telegram commands: not read (HTTP {r.status_code})")
+        return
+    if state.get("tg_menu") != MENU_VERSION:
+        # Telegram's "/" menu. Only reached when getUpdates worked, so this bot has no
+        # webhook and is not used by another app whose menu I would overwrite.
+        try:
+            m = requests.post(f"https://api.telegram.org/bot{token}/setMyCommands",
+                              json={"commands": [{"command": c, "description": d} for c, d in COMMANDS]},
+                              timeout=20)
+            if m.json().get("ok"):
+                state["tg_menu"] = MENU_VERSION
+        except (requests.RequestException, ValueError) as e:
+            print(f"Telegram menu not set ({type(e).__name__})")
+    for upd in data.get("result", []):
+        state["tg_offset"] = upd["update_id"] + 1
+        msg = upd.get("message") or {}
+        if str((msg.get("chat") or {}).get("id")) != chat:
+            continue                                  # only my own chat may change the list
+        text = (msg.get("text") or "").strip()
+        cmd = text.split()[0].split("@")[0].lower() if text else ""
+        try:
+            if cmd == "/block":
+                ids = ids_in(text) or ids_in((msg.get("reply_to_message") or {}).get("text", ""))
+                if not ids:
+                    send("🚫 Which home? Reply /block to a home message, or send /block <link>")
+                    continue
+                write_blocklist_change(ids, [])
+                send("🚫 Blocked, no more alerts for:\n" + "\n".join(ids))
+            elif cmd == "/unblock":
+                ids = ids_in(text) or ids_in((msg.get("reply_to_message") or {}).get("text", ""))
+                write_blocklist_change([], ids)
+                send("✅ Unblocked:\n" + "\n".join(ids) if ids else "Which home? /unblock <link or ID>")
+            elif cmd == "/clearblocklist":
+                ids = sorted(load_blocklist())
+                write_blocklist_change([], ids)
+                send("🧹 Blocklist cleared, removed:\n" + "\n".join(ids) if ids else "🚫 Blocklist was already empty")
+            elif cmd in ("/help", "/start"):
+                send(help_text())
+            elif cmd == "/blocklist":
+                ids = sorted(load_blocklist())
+                send("🚫 Blocklist:\n" + "\n".join(ids) if ids else "🚫 Blocklist is empty")
+        except (OSError, RuntimeError) as e:
+            print(f"Telegram command failed: {type(e).__name__}")
+    print(f"Telegram commands: {len(data.get('result', []))} updates read")
+
+
 def call(text: str) -> str | None:
     """Real phone call through Twilio. Returns a problem text, or None if OK.
     Needs secrets TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM (your Twilio number)
@@ -554,6 +681,9 @@ def main() -> int:
     now = datetime.now(timezone.utc)
     stamp = now.strftime("%Y-%m-%dT%H:%M")
     first_run = not state.get("started")
+    if not os.environ.get("DRY_RUN"):
+        telegram_commands(state)    # first, so a home blocked just now is skipped this run
+        save_state(state)           # keep the offset even if the run stops early
 
     try:
         homes, warnings = read_homes()
@@ -566,6 +696,11 @@ def main() -> int:
         return 0
 
     print(f"Read {len(homes)} homes: " + ", ".join(f"{c.key} {euro(c.rent)}" for c in homes))
+    blocked = load_blocklist()
+    if skipped := [c for c in homes if c.key.lower() in blocked]:
+        # treated as if they weren't on the page at all: never new, never a message
+        print("Blocklist, skipped: " + ", ".join(c.key for c in skipped))
+        homes = [c for c in homes if c not in skipped]
     if state.get("problem"):
         send(f"✅ {MONITOR} works again")
         state["problem"] = None
