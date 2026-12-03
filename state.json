@@ -4,6 +4,11 @@
   "eindhoven"
  ],
  "places": {
+  "Boschdijk 525 0101-6, Eindhoven": {
+   "lat": 51.4601412,
+   "lon": 5.4560922,
+   "rough": true
+  },
   "Victoriapark 472, Eindhoven": {
    "lat": 51.4403326,
    "lon": 5.4720123,
@@ -11,6 +16,11 @@
   }
  },
  "problem": null,
- "seen": {},
+ "seen": {
+  "boschdijk-525-0101-room-6": {
+   "first": "2026-12-03T10:02",
+   "name": "Boschdijk 525 0101-6"
+  }
+ },
  "started": true
 }
