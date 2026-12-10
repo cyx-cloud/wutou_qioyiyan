@@ -1,11 +1,23 @@
 {
  "available": {
-  "boschdijk/38D": "2026-12-10T15:24"
+  "aalsterweg/127": "2026-12-10T15:34",
+  "boschdijk/38D": "2026-12-10T15:24",
+  "the-general/32D": "2026-12-10T15:34"
  },
  "places": {
+  "Aalsterweg 125, Eindhoven": [
+   51.4242961,
+   5.4859375,
+   false
+  ],
   "Boschdijk 26, Eindhoven": [
    51.4455438,
    5.4713908,
+   false
+  ],
+  "Europalaan 28, Eindhoven": [
+   51.4576526,
+   5.4794084,
    false
   ]
  },
