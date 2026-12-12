@@ -3,4 +3,3 @@
 # /unblock <link or ID> removes one, /blocklist shows them all, /clearblocklist removes all.
 # You can also edit this file: one home per line, the link or only its last part.
 # Anything after # is a note for yourself.
-boschdijk-525-0101-room-6   # blocked from Telegram 2026-12-11
