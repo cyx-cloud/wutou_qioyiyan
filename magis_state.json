@@ -1,5 +1,8 @@
 {
- "available": {},
+ "available": {
+  "the-city/The%20Cozy%20Nest": "2026-12-14T12:34",
+  "the-garden/Type%20B": "2026-12-14T12:34"
+ },
  "places": {
   "Aalsterweg 125, Eindhoven": [
    51.4242961,
@@ -17,6 +20,6 @@
    false
   ]
  },
- "problem": "changed",
+ "problem": null,
  "started": true
 }
