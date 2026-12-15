@@ -1,5 +1,5 @@
 """Magis monitor: Telegram (or WhatsApp) + phone call when a Magis home in Eindhoven or
-Den Bosch (De Wester) opens up.
+Den Bosch (De Wester) or Tilburg opens up.
 
 Completely separate from the Codomo monitor:
   - its own workflow (.github/workflows/magis.yml), its own concurrency group
@@ -11,9 +11,9 @@ How it reads Magis:
   1. The overview page LIST_URL; every link /for-rent/<building>/<unit> is a candidate
      (all buildings: the overview has no city in its links).
   2. Each new candidate's own page; "currently not available" there means skip it.
-     The page also shows "City, Street 12"; only Eindhoven and Den Bosch homes are alerted.
+     The page also shows "City, Street 12"; only Eindhoven, Den Bosch and Tilburg homes are alerted.
   3. Travel time by bike and on foot (free OpenStreetMap services): in Eindhoven to both
-     bus 305 stops, CS and TU/e; in Den Bosch to Den Bosch CS (bus 306 to Veghel).
+     bus 305 stops, CS and TU/e; in Den Bosch to Den Bosch CS (bus 306 to Veghel), in Tilburg to Tilburg station.
 Magis posts new homes every Wednesday and Friday around 11:00.
 
 Env: same secrets as the Codomo monitor, plus
@@ -42,7 +42,7 @@ from rental_monitor import GEO_USER_AGENT, ROUTER, geocode, load_blocklist
 SITE = "https://magisrealestate.com"
 LIST_URL = SITE + "/for-rent"
 CITY = "Eindhoven"         # default city when a page shows no city
-WATCHED = ("Eindhoven", "Den Bosch")    # only homes in these cities get alerts
+WATCHED = ("Eindhoven", "Den Bosch", "Tilburg")    # only homes in these cities get alerts
 MAX_RENT = 1200            # basic rent, same as Codomo
 MAX_UNIT_PAGES = 15        # unit pages per run, to stay polite
 STATE_FILE = Path(__file__).with_name("magis_state.json")
@@ -66,6 +66,9 @@ ADDRESS = re.compile(r"(?<![\w'])(" + "|".join(re.escape(c) for c in CITIES)
 STOPS_305 = {"Centraal Station": (51.4438, 5.4787),
              "TU Eindhoven": (51.4512, 5.4837)}     # John F. Kennedylaan
 DEN_BOSCH_CS = (51.6905, 5.2936)    # station entrance; bus 306 to Veghel leaves here
+TILBURG_STATION = (51.5603, 5.0836)  # Tilburg (central) station
+STATION_OF = {"Den Bosch": (DEN_BOSCH_CS, "Den Bosch CS"),
+              "Tilburg": (TILBURG_STATION, "Tilburg station")}
 GEO_CITY = {"Den Bosch": "'s-Hertogenbosch"}   # the name Nominatim knows
 
 
@@ -171,7 +174,7 @@ def euro(x: float | None) -> str:
 def home_text(u: dict) -> str:
     building, code = u["unit"].split("/", 1)
     code = unquote(code).replace("/", " ")     # "2%20F828" -> "2 F828"
-    tag = " · Den Bosch" if u["city"] == "Den Bosch" else ""
+    tag = f" · {u['city']}" if u["city"] in ("Den Bosch", "Tilburg") else ""
     lines = [f"🆕 Magis · {building.replace('-', ' ').title()}{tag}",
              f"🏠 {u['street'] or 'Home ' + code}" + (f" ({code})" if u["street"] else "")]
     if u["city"] not in WATCHED:
@@ -209,7 +212,7 @@ PLACES: dict = {}   # address -> [lat, lon], filled from magis_state.json
 
 def travel_lines(u: dict) -> list[str]:
     """Bike and walking time: in Eindhoven to the two 305 stops (CS and TU/e), in Den Bosch
-    to Den Bosch CS. Problems show as ⚠️."""
+    and Tilburg to their station. Problems show as ⚠️."""
     if not u["street"]:
         return ["⚠️ Address not found, no travel times"]
     city = u["city"] or CITY
@@ -226,10 +229,11 @@ def travel_lines(u: dict) -> list[str]:
             PLACES[key] = [point[0], point[1], rough]
         lat, lon = PLACES[key][:2]
         approx = "≈" if len(PLACES[key]) > 2 and PLACES[key][2] else ""   # street only
-        if city == "Den Bosch":
-            bike = route_minutes(lat, lon, DEN_BOSCH_CS, "bike")
-            walk = route_minutes(lat, lon, DEN_BOSCH_CS, "foot")
-            return [f"🚉 Den Bosch CS: 🚲 {approx}{bike} min · 🚶 {approx}{walk} min"]
+        if city in STATION_OF:                 # Den Bosch, Tilburg: time to their station
+            at, label = STATION_OF[city]
+            bike = route_minutes(lat, lon, at, "bike")
+            walk = route_minutes(lat, lon, at, "foot")
+            return [f"🚉 {label}: 🚲 {approx}{bike} min · 🚶 {approx}{walk} min"]
         lines = []
         for (name, at), icon, short in zip(STOPS_305.items(), ("🚉", "🏫"), ("CS", "TU/e")):
             bike = route_minutes(lat, lon, at, "bike")
@@ -337,17 +341,17 @@ def main() -> int:
 
     known: dict = state["available"]
     found_all, failed = available_units(units, set(known))
-    # only Eindhoven and Den Bosch; a home whose city can't be read is kept (with a ⚠️)
+    # only Eindhoven, Den Bosch and Tilburg; a home whose city can't be read is kept (with a ⚠️)
     found = [u for u in found_all if u["city"] in WATCHED or u["city"] is None]
     elsewhere = [u for u in found_all if u not in found]
     if elsewhere:
-        print("Not in Eindhoven or Den Bosch, no alert: " + ", ".join(f"{u['unit']} ({u['city']})" for u in elsewhere))
+        print("Not in Eindhoven, Den Bosch or Tilburg, no alert: " + ", ".join(f"{u['unit']} ({u['city']})" for u in elsewhere))
     cheap = [u for u in found if u["rent"] is None or u["rent"] <= MAX_RENT]
     pricey = [u for u in found if u not in cheap]
     first_run = not state.get("started")
 
     if first_run:
-        safe_send(f"✅ Magis monitor started\n{len(found)} Eindhoven/Den Bosch homes available now"
+        safe_send(f"✅ Magis monitor started\n{len(found)} Eindhoven/Den Bosch/Tilburg homes available now"
                   f"\n(Codomo monitor not changed)")
 
     caller = None
@@ -358,7 +362,7 @@ def main() -> int:
         rent = f", {first['rent']:.0f} euro" if first["rent"] is not None else ""
         where = first["street"] or first["unit"].split("/")[0].replace("-", " ")
         places = sorted({u["city"] for u in sure})
-        town = " and ".join(places)
+        town = places[0] if len(places) == 1 else ", ".join(places[:-1]) + " and " + places[-1]
         say = (f"New Magis home in {town}. {where}{rent}. Check WhatsApp."
                if len(sure) == 1 else
                f"{len(sure)} new Magis homes in {town}. For example {where}{rent}. Check WhatsApp.")
@@ -368,7 +372,7 @@ def main() -> int:
     for u in cheap[:5]:
         safe_send(home_text(u))
     if pricey:
-        safe_send(f"➕ {len(pricey)} new Eindhoven/Den Bosch Magis home(s) over {euro(MAX_RENT)}\n{LIST_URL}")
+        safe_send(f"➕ {len(pricey)} new Eindhoven/Den Bosch/Tilburg Magis home(s) over {euro(MAX_RENT)}\n{LIST_URL}")
 
     if caller is not None:
         caller.join(timeout=240)
@@ -385,7 +389,7 @@ def main() -> int:
     state["started"] = True
     state["places"] = PLACES
     save_state(state)
-    print(f"{len(found_all)} new available, {len(found)} in Eindhoven/Den Bosch, {len(cheap)} under budget, "
+    print(f"{len(found_all)} new available, {len(found)} in Eindhoven/Den Bosch/Tilburg, {len(cheap)} under budget, "
           f"{len(failed)} pages failed")
     return 0
 
