@@ -28,15 +28,18 @@ import requests
 
 import codomo
 
-# One list page with both cities. Each home's card says its city, which decides the
-# station for the travel time and the "· Den Bosch" tag in the messages.
-LIST_URL = "https://codomo.eu/homes/nl/en?city=eindhoven%2Cden-bosch&publish_mode=direct_booking"
+# One list page with all cities. Each home's card says its city, which decides the
+# station for the travel time and the "· Den Bosch" / "· Helmond" tag in the messages.
+LIST_URL = ("https://codomo.eu/homes/nl/en?city=eindhoven%2Cden-bosch%2Chelmond"
+            "&publish_mode=direct_booking")
 CITIES = {
     "eindhoven": {"name": "Eindhoven", "geo": "Eindhoven", "names": {"eindhoven"},
                   "station": (51.4434, 5.4797), "cs": "CS"},
     "den-bosch": {"name": "Den Bosch", "geo": "'s-Hertogenbosch",   # Nominatim's name
                   "names": {"den bosch", "'s-hertogenbosch", "s-hertogenbosch", "'s hertogenbosch"},
                   "station": (51.6905, 5.2936), "cs": "Den Bosch CS"},
+    "helmond": {"name": "Helmond", "geo": "Helmond", "names": {"helmond"},
+                "station": (51.4758, 5.6614), "cs": "Helmond station"},
 }
 MONITOR = "Rental monitor"
 SITE = "https://codomo.eu"
@@ -153,7 +156,8 @@ def read_homes() -> tuple[list[codomo.Card], list[str]]:
         warnings.append(f"⚠️ {len(not_direct)} homes are not 'book directly'")
     other_city = [c for c in homes if c.city and city_of(c) is None]
     if other_city:
-        warnings.append(f"⚠️ {len(other_city)} homes are not in Eindhoven or Den Bosch")
+        names = ", ".join(cfg["name"] for cfg in CITIES.values())
+        warnings.append(f"⚠️ {len(other_city)} homes are not in {names}")
     return homes, warnings
 
 
@@ -247,7 +251,7 @@ def geocode(street: str, city: str) -> tuple[float, float] | None:
 
 
 def city_slug(c: codomo.Card) -> str | None:
-    """"eindhoven" or "den-bosch" from the card's city; None for anything else.
+    """"eindhoven", "den-bosch" or "helmond" from the card's city; None for anything else.
     A card without a city counts as Eindhoven (as before)."""
     name = (c.city or "Eindhoven").strip().lower()
     for slug, cfg in CITIES.items():
@@ -330,7 +334,7 @@ def nice_day(iso: str) -> str:
 
 
 def city_tag(c: codomo.Card) -> str:
-    """ · Den Bosch" for homes outside Eindhoven, nothing for Eindhoven (as before)."""
+    """ · Den Bosch" / " · Helmond" for homes outside Eindhoven, nothing for Eindhoven."""
     slug = city_slug(c)
     if slug == "eindhoven":
         return ""
@@ -418,22 +422,32 @@ def send(text: str) -> None:
 
 
 def send_telegram(text: str) -> None:
-    """Telegram bot message. Never print the URL: it contains the bot token."""
+    """Telegram bot message, up to 3 tries. Never print the URL: it contains the bot token.
+    Telegram's own reason for a refusal is printed (it never contains the token)."""
     token = os.environ["TELEGRAM_BOT_TOKEN"].strip()
-    try:
-        r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                          data={"chat_id": os.environ["TELEGRAM_CHAT_ID"].strip(), "text": text},
-                          timeout=30)
-    except requests.RequestException as e:
-        raise RuntimeError(f"Can't reach Telegram ({type(e).__name__})") from None
-    try:
-        ok = r.json().get("ok") is True
-    except ValueError:
-        ok = False
-    print(f"Telegram HTTP {r.status_code}, {'delivered' if ok else 'NOT delivered'}")
-    if not ok:
-        raise RuntimeError("Telegram did not accept the message")
-    time.sleep(1)   # Telegram: max about 1 message per second to one chat
+    reason = "?"
+    for attempt in range(1, 4):
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                              data={"chat_id": os.environ["TELEGRAM_CHAT_ID"].strip(), "text": text},
+                              timeout=30)
+            try:
+                data = r.json()
+            except ValueError:
+                data = {}
+            if data.get("ok") is True:
+                print(f"Telegram HTTP {r.status_code}, delivered" + (f" (try {attempt})" if attempt > 1 else ""))
+                time.sleep(1)   # Telegram: max about 1 message per second to one chat
+                return
+            reason = f"HTTP {r.status_code}: {data.get('description', 'no reason given')}"
+            wait = (data.get("parameters") or {}).get("retry_after", 3 * attempt)   # 429: Telegram says how long
+        except requests.RequestException as e:
+            reason = f"can't reach Telegram ({type(e).__name__})"
+            wait = 3 * attempt
+        print(f"Telegram try {attempt} NOT delivered: {reason}")
+        if attempt < 3:
+            time.sleep(min(wait, 30))
+    raise RuntimeError(f"Telegram did not accept the message ({reason})")
 
 
 # ---------------------------------------------------------------- Telegram commands
@@ -621,11 +635,36 @@ def call_text(homes: list[codomo.Card]) -> str:
         where = ""                              # all in Eindhoven: as before
     elif len(tags) == 1:
         where = f" in {tags.pop()[3:]}"         # " · Den Bosch" -> " in Den Bosch"
-    else:
-        where = " in Eindhoven and Den Bosch"
+    else:                                       # " in Den Bosch and Helmond", etc.
+        names = sorted(t[3:] or "Eindhoven" for t in tags)
+        where = " in " + ", ".join(names[:-1]) + " and " + names[-1]
     if len(homes) == 1:
         return f"New Codomo home{where}. {first.name}{rent}. Check WhatsApp."
     return f"{len(homes)} new Codomo homes{where}. For example {first.name}{rent}. Check WhatsApp."
+
+
+# ---------------------------------------------------------------- outbox
+OUTBOX: list = []   # messages that could not be sent; kept in state.json, retried next run
+
+
+def send_or_keep(text: str) -> None:
+    """Send; if Telegram still refuses after its 3 tries, keep the message for the next
+    run instead of stopping the monitor (stopping would repeat the phone call next run)."""
+    try:
+        send(text)
+    except RuntimeError as e:
+        print(f"Message failed, will retry next run: {e}")
+        OUTBOX.append(text)
+
+
+def resend_outbox(state: dict) -> None:
+    waiting = state.get("outbox") or []
+    state["outbox"] = []
+    if waiting:
+        print(f"{len(waiting)} message(s) from earlier runs to send again")
+    for text in waiting:
+        mark = "⏰ Delayed (sending failed earlier)\n"
+        send_or_keep(mark + text.removeprefix(mark))
 
 
 # ---------------------------------------------------------------- state
@@ -637,6 +676,8 @@ def load_state() -> dict:
 
 
 def save_state(state: dict) -> None:
+    state["outbox"] = ((state.get("outbox") or []) + OUTBOX)[-20:]   # cap, if Telegram stays down
+    OUTBOX.clear()
     STATE_FILE.write_text(json.dumps(state, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
 
 
@@ -690,8 +731,10 @@ def main() -> int:
     except Problem as p:
         print(f"PROBLEM [{p.kind}]: {p.text}")
         if state.get("problem") != p.kind:      # warn once per kind, not every run
-            send(f"⚠️ {MONITOR}\n{p.text}\nI keep trying.")
+            send_or_keep(f"⚠️ {MONITOR}\n{p.text}\nI keep trying.")
             state["problem"] = p.kind
+            save_state(state)
+        elif OUTBOX:
             save_state(state)
         return 0
 
@@ -701,8 +744,9 @@ def main() -> int:
         # treated as if they weren't on the page at all: never new, never a message
         print("Blocklist, skipped: " + ", ".join(c.key for c in skipped))
         homes = [c for c in homes if c not in skipped]
+    resend_outbox(state)
     if state.get("problem"):
-        send(f"✅ {MONITOR} works again")
+        send_or_keep(f"✅ {MONITOR} works again")
         state["problem"] = None
 
     seen: dict = state["seen"]
@@ -715,7 +759,7 @@ def main() -> int:
         intro_cheap = sorted([c for c in intro if c.rent is not None and c.rent <= MAX_RENT],
                              key=lambda c: c.rent)
         names = " and ".join(CITIES[s]["name"] for s in joining)
-        send("\n".join([f"✅ {MONITOR} now also watches {names}",
+        send_or_keep("\n".join([f"✅ {MONITOR} now also watches {names}",
                          f"{len(intro)} homes listed there now",
                          f"{len(intro_cheap)} with rent ≤ {euro(MAX_RENT)}"]))
         shown = 0
@@ -723,7 +767,7 @@ def main() -> int:
             if shown >= MAX_HOME_MESSAGES:
                 break
             if not employed_only(c):
-                send(home_text(c, state.setdefault("places", {})))
+                send_or_keep(home_text(c, state.setdefault("places", {})))
                 shown += 1
         for c in intro:
             seen[c.key] = {"first": stamp, "name": c.name}
@@ -748,7 +792,7 @@ def main() -> int:
         head = [f"✅ {MONITOR} started",
                 f"{len(homes)} homes listed now",
                 f"{len(cheap)} with rent ≤ {euro(MAX_RENT)}"]
-        send("\n".join(head + warnings))
+        send_or_keep("\n".join(head + warnings))
 
     # 1) CALL FIRST. It runs in the background: the script follows the call while it rings,
     #    and the WhatsApp messages should not wait for that.
@@ -761,16 +805,16 @@ def main() -> int:
     # 2) Short message right away: everything already known from the list page + the link.
     if not first_run:
         for c in to_send:
-            send(quick_text(c))
+            send_or_keep(quick_text(c))
 
     if warnings and new and not first_run:
-        send("\n".join([MONITOR] + warnings))
+        send_or_keep("\n".join([MONITOR] + warnings))
 
     # 3) Full details a few seconds later (who can book, energy label, travel times).
     sent = []
     for c in to_send:
         head = "📋 Details\n" if not first_run else ""
-        send(head + home_text(c, state.setdefault("places", {})))
+        send_or_keep(head + home_text(c, state.setdefault("places", {})))
         sent.append(c)
     extra_lines = []
     if later:
@@ -792,14 +836,14 @@ def main() -> int:
         if employed:
             extra_lines.append(f"➕ {plural(len(employed), 'new home')} for employed only")
     if extra_lines:
-        send("\n".join(extra_lines + [LIST_URL]))
+        send_or_keep("\n".join(extra_lines + [LIST_URL]))
 
     if caller is not None:
         caller.join(timeout=240)   # stop waiting after 4 min
         problem = call_result.get("problem", "no answer from Twilio in time")
         if problem:
             print("Phone call failed")    # details only on WhatsApp
-            send(f"⚠️ Phone call failed\n{problem}")
+            send_or_keep(f"⚠️ Phone call failed\n{problem}")
 
     # state.json keeps only the homes listed right now. A home that disappears is dropped,
     # so if it comes back later it counts as new and I get a message again.
