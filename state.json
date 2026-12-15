@@ -1,8 +1,10 @@
 {
  "cities": [
   "den-bosch",
-  "eindhoven"
+  "eindhoven",
+  "helmond"
  ],
+ "outbox": [],
  "places": {
   "Boschdijk 525 0101-6, Eindhoven": {
    "lat": 51.4601412,
@@ -16,7 +18,28 @@
   }
  },
  "problem": null,
- "seen": {},
+ "seen": {
+  "binnendongenstraat-15": {
+   "first": "2026-12-15T11:46",
+   "name": "Binnendongenstraat 15"
+  },
+  "mierloseweg-88c": {
+   "first": "2026-12-15T11:46",
+   "name": "Mierloseweg 88C"
+  },
+  "mierloseweg-88h": {
+   "first": "2026-12-15T11:46",
+   "name": "Mierloseweg 88H"
+  },
+  "mierloseweg-90d": {
+   "first": "2026-12-15T11:46",
+   "name": "Mierloseweg 90D"
+  },
+  "mierloseweg-96": {
+   "first": "2026-12-15T11:46",
+   "name": "Mierloseweg 96"
+  }
+ },
  "started": true,
  "tg_menu": 1,
  "tg_offset": 934747922
