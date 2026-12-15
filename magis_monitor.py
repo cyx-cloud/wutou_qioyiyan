@@ -248,14 +248,33 @@ def load_state() -> dict:
 
 
 def save_state(state: dict) -> None:
+    state["outbox"] = ((state.get("outbox") or []) + OUTBOX)[-20:]   # cap, if Telegram stays down
+    OUTBOX.clear()
     STATE_FILE.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
 
 
-def safe_send(text: str) -> None:
+OUTBOX: list = []   # messages that could not be sent; kept in magis_state.json, retried next run
+
+
+def safe_send(text: str) -> bool:
+    """Send; never stops the monitor. A failed message is kept and sent again next run."""
     try:
         send(text)
+        return True
     except RuntimeError as e:
-        print(f"WhatsApp failed: {e}")
+        print(f"Message failed, will retry next run: {e}")
+        OUTBOX.append(text)
+        return False
+
+
+def resend_outbox(state: dict) -> None:
+    """Messages from earlier runs that could not be sent: try them again first."""
+    waiting = state.get("outbox") or []
+    if waiting:
+        print(f"{len(waiting)} message(s) from earlier runs to send again")
+    for text in waiting:
+        safe_send("⏰ Delayed (sending failed earlier)\n" + text.removeprefix("⏰ Delayed (sending failed earlier)\n"))
+    state["outbox"] = []
 
 
 def available_units(units: list[str], skip: set[str]) -> tuple[list[dict], list[str]]:
@@ -311,6 +330,7 @@ def main() -> int:
             safe_send("🧪 Test\n" + home_text(u))
         return 0
 
+    resend_outbox(state)
     if state.get("problem"):
         safe_send("✅ Magis monitor works again")
         state["problem"] = None
