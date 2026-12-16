@@ -1,6 +1,7 @@
 {
  "available": {
-  "de-wester/85A": "2026-12-15T11:04"
+  "de-wester/85A": "2026-12-15T11:04",
+  "the-garden/Type%20A": "2026-12-16T08:54"
  },
  "outbox": [],
  "places": {
@@ -17,6 +18,11 @@
   "Europalaan 28, Eindhoven": [
    51.4576526,
    5.4794084,
+   false
+  ],
+  "Professor Cobbenhagenlaan 11, Tilburg": [
+   51.5615439,
+   5.05909,
    false
   ]
  },
