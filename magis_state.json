@@ -3,6 +3,7 @@
   "de-wester/85A": "2026-12-15T11:04",
   "mister-x/7.81": "2026-12-16T09:04",
   "mister-x/9.86": "2026-12-16T09:04",
+  "the-city/Shared%20Living%20Hub": "2026-12-16T09:24",
   "the-garden/Type%20A": "2026-12-16T08:54"
  },
  "outbox": [],
@@ -30,6 +31,11 @@
   "Professor Cobbenhagenlaan 9, Tilburg": [
    51.5616739,
    5.0603655,
+   false
+  ],
+  "Reitseplein 226, Tilburg": [
+   51.5627068,
+   5.0630803,
    false
   ]
  },
