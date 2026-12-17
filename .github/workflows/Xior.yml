@@ -52,7 +52,7 @@ jobs:
           CALL_TO: ${{ secrets.CALL_TO }}
           TEST: ${{ inputs.test }}
         run: |
-          pip install --quiet requests
+          pip install --quiet requests curl-cffi
           python xior_monitor.py
 
       - name: Keep the page if Xior changed its layout
