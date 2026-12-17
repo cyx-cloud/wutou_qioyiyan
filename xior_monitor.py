@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 
 import requests
+from curl_cffi import requests as cf_requests
 
 from rental_monitor import GEO_USER_AGENT, ROUTER, call, send   # rental_monitor is unchanged
 
@@ -48,7 +49,6 @@ BUILDINGS = [
 ]
 STATE_FILE = Path(__file__).with_name("xior_state.json")
 DEBUG_FILE = Path(__file__).with_name("xior_debug_page.html")
-USER_AGENT = "personal-rental-monitor/1.0 (one request per building per run)"
 FULL = re.compile(r"fully\s+booked\s+at\s+the\s+moment", re.I)
 # Room types on the page, e.g. "Comfy (Balcony) ... From € 877 per month"
 ROOM = re.compile(r"(Comfy(?:\s*\([A-Za-z ]+\))?)[^€]{0,200}?from\s*€\s?(\d[\d.,]*)", re.I)
@@ -67,8 +67,13 @@ def get_page(b: dict) -> str:
         files = dict(x.split("=", 1) for x in local.split(","))
         return Path(files[b["name"]]).read_text(encoding="utf-8")
     try:
-        r = requests.get(b["url"], headers={"User-Agent": USER_AGENT, "Accept-Language": "en"}, timeout=30)
-    except requests.RequestException as e:
+        r = cf_requests.get(
+            b["url"],
+            impersonate="chrome",
+            headers={"Accept-Language": "en-US,en;q=0.9"},
+            timeout=30,
+        )
+    except cf_requests.RequestsError as e:
         raise Problem("unreachable", f"Can't reach Xior ({type(e).__name__})")
     if r.status_code == 429:
         raise Problem("blocked", "Xior says too many requests (429)")
