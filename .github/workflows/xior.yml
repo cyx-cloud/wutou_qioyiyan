@@ -1,0 +1,87 @@
+name: Xior monitor
+
+# Watches Xior Kronehoefstraat (Eindhoven). Separate from Codomo and Magis: own concurrency
+# group, and its state lives on the branch "xior-state", so it never commits to main.
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Test: send the current status (state not changed)"
+        type: boolean
+        required: false
+        default: false
+  schedule:
+    # fallback only; GitHub may start these hours late. Use a cron-job.org job (every 10 min).
+    - cron: "41 */2 * * *"
+
+permissions:
+  contents: write   # push xior_state.json to the xior-state branch
+
+concurrency:
+  group: xior-monitor
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load state from the xior-state branch
+        run: |
+          if git fetch -q origin xior-state 2>/dev/null; then
+            git show origin/xior-state:xior_state.json > xior_state.json || true
+          else
+            echo "No xior-state branch yet, first run"
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check Xior Kronehoefstraat
+        env:
+          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
+          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_FROM: ${{ secrets.TWILIO_FROM }}
+          CALL_TO: ${{ secrets.CALL_TO }}
+          TEST: ${{ inputs.test }}
+        run: |
+          pip install --quiet requests
+          python xior_monitor.py
+
+      - name: Keep the page if Xior changed its layout
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xior-page-${{ github.run_id }}
+          path: xior_debug_page.html
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Save state to the xior-state branch
+        if: inputs.test != true && hashFiles('xior_state.json') != ''
+        run: |
+          # move (not copy): an untracked xior_state.json would block switching branches
+          mv xior_state.json /tmp/xior_state.json
+          git config user.name "xior-monitor"
+          git config user.email "xior-monitor@users.noreply.github.com"
+          if git rev-parse -q --verify origin/xior-state >/dev/null; then
+            git checkout -q -B xior-state origin/xior-state
+          else
+            git checkout -q --orphan xior-state
+            git rm -rq --cached . || true
+          fi
+          cp /tmp/xior_state.json xior_state.json
+          git add xior_state.json
+          if git diff --cached --quiet; then
+            echo "state unchanged"
+          else
+            git commit -qm "Update Xior state"
+            git push -q origin xior-state
+          fi
