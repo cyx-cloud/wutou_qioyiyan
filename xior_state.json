@@ -1,0 +1,9 @@
+{
+ "outbox": [],
+ "problem": {
+  "Kronehoefstraat": "blocked",
+  "Tramsingel 27": "blocked"
+ },
+ "started": {},
+ "status": {}
+}
