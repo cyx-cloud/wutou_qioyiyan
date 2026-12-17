@@ -26,10 +26,10 @@ import re
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import requests
-from curl_cffi import requests as cf_requests
 
 from rental_monitor import GEO_USER_AGENT, ROUTER, call, send   # rental_monitor is unchanged
 
@@ -61,35 +61,41 @@ class Problem(Exception):
         self.text = text
 
 
-def get_page(b: dict) -> str:
+def is_cf_challenge(html: str) -> bool:
+    head = html[:8000].lower()
+    return ("just a moment" in head
+            or "cf-turnstile" in head
+            or "verify you are human" in head
+            or "challenges.cloudflare.com" in head)
+
+
+def get_page(b: dict, sb) -> str:
     local = os.environ.get("LOCAL_HTML")         # testing: "Kronehoefstraat=a.html,Tramsingel 27=b.html"
     if local:
         files = dict(x.split("=", 1) for x in local.split(","))
         return Path(files[b["name"]]).read_text(encoding="utf-8")
     try:
-        r = cf_requests.get(
-            b["url"],
-            impersonate="chrome",
-            headers={"Accept-Language": "en-US,en;q=0.9"},
-            timeout=30,
-        )
-    except cf_requests.RequestsError as e:
-        raise Problem("unreachable", f"Can't reach Xior ({type(e).__name__})")
-    if r.status_code == 429:
-        raise Problem("blocked", "Xior says too many requests (429)")
-    if r.status_code in (403, 503) and (r.headers.get("cf-mitigated") or "Just a moment" in r.text[:5000]):
+        sb.cdp.open(b["url"])
+        sb.sleep(3)
+        html = sb.cdp.get_page_source()
+        for _ in range(2):
+            if not is_cf_challenge(html):
+                break
+            sb.solve_captcha()
+            sb.sleep(5)
+            html = sb.cdp.get_page_source()
+    except Exception as e:
+        raise Problem("unreachable", f"Browser failed on Xior ({type(e).__name__}: {e})")
+    if is_cf_challenge(html):
+        DEBUG_FILE.write_text(html, encoding="utf-8")
         raise Problem("blocked", "Cloudflare is blocking the GitHub server")
-    if r.status_code == 403:
-        raise Problem("blocked", "Xior refused the request (403)")
-    if r.status_code != 200:
-        raise Problem("unreachable", f"Xior answered HTTP {r.status_code}")
-    return r.text
+    return html
 
 
-def read_status(b: dict) -> dict:
+def read_status(b: dict, sb) -> dict:
     """{"full": True/False, "rooms": [(type, price), ...]}. Raises Problem("changed") when the
     page doesn't look like that building's page any more."""
-    html = get_page(b)
+    html = get_page(b, sb)
     text = re.sub(r"<[^>]+>", " ", html)
     text = re.sub(r"\s+", " ", text.replace("&nbsp;", " ").replace("&euro;", "€"))
     if b["name"].lower() not in text.lower() or "Comfy" not in text:
@@ -182,11 +188,11 @@ def resend_outbox(state: dict) -> None:
 
 # ---------------------------------------------------------------- main
 
-def check(b: dict, state: dict, test: bool, opened: list) -> None:
+def check(b: dict, sb, state: dict, test: bool, opened: list) -> None:
     """One building. Any problem stays inside this building: the others are still checked."""
     name, label = b["name"], f"Xior {b['name']} ({b['city']})"
     try:
-        status = read_status(b)
+        status = read_status(b, sb)
     except Problem as p:
         print(f"{name}: PROBLEM [{p.kind}]: {p.text}")
         if test:
@@ -219,16 +225,26 @@ def check(b: dict, state: dict, test: bool, opened: list) -> None:
     state["started"][name] = True
 
 
+def browser_context():
+    if os.environ.get("LOCAL_HTML"):
+        return nullcontext(None)
+    from seleniumbase import SB
+    return SB(uc=True, test=True, locale="en", xvfb=True, xvfb_metrics="1920,1080")
+
+
 def main() -> int:
     test = os.environ.get("TEST") == "true"
     state = upgrade(load_state())
     if not test:
         resend_outbox(state)
     opened: list = []
-    for i, b in enumerate(BUILDINGS):
-        if i and not os.environ.get("LOCAL_HTML"):
-            time.sleep(2)                     # be polite: one page every 2 s
-        check(b, state, test, opened)
+    with browser_context() as sb:
+        if sb is not None:
+            sb.activate_cdp_mode()
+        for i, b in enumerate(BUILDINGS):
+            if i and not os.environ.get("LOCAL_HTML"):
+                time.sleep(2)                 # be polite: one page every 2 s
+            check(b, sb, state, test, opened)
     if test:
         return 0
 
