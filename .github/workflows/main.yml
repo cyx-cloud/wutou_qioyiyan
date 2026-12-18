@@ -76,12 +76,31 @@ jobs:
           pip install --quiet requests
           python rental_monitor.py
 
+      # Plaza runs in the same job, after Codomo. If it fails, Codomo is not affected.
+      - name: Check Plaza
+        if: "!cancelled() && (steps.reach.outputs.ok == 'true' || inputs.attempt == '4')"
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          WHATSAPP_PHONE: ${{ secrets.WHATSAPP_PHONE }}
+          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TWILIO_ACCOUNT_SID: ${{ secrets.TWILIO_ACCOUNT_SID }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+          TWILIO_FROM: ${{ secrets.TWILIO_FROM }}
+          CALL_TO: ${{ secrets.CALL_TO }}
+          TEST: ${{ inputs.test }}
+        run: python plaza_monitor.py
+
       - name: Keep the page if Codomo changed its layout
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: codomo-page-${{ github.run_id }}
-          path: debug_page.html
+          path: |
+            debug_page.html
+            plaza_debug.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -91,9 +110,10 @@ jobs:
           git config user.name "rental-monitor"
           git config user.email "rental-monitor@users.noreply.github.com"
           git add state.json
+          if [ -f plaza_state.json ]; then git add plaza_state.json; fi
           if [ -f blocklist.txt ]; then git add blocklist.txt; fi   # /block from Telegram
           if git diff --cached --quiet; then
-            echo "state.json unchanged"
+            echo "state unchanged"
           else
             git commit -m "Update seen homes"
             git pull --rebase
