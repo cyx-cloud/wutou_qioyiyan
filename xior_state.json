@@ -1,13 +1,15 @@
 {
  "outbox": [],
  "problem": {
-  "Kronehoefstraat": "blocked",
+  "Kronehoefstraat": null,
   "Tramsingel 27": "blocked"
  },
  "started": {
+  "Kronehoefstraat": true,
   "Tramsingel 27": true
  },
  "status": {
+  "Kronehoefstraat": "full",
   "Tramsingel 27": "full"
  }
 }
