@@ -1,5 +1,8 @@
 {
- "available": {},
+ "available": {
+  "the-city/Shared%20Living%20Hub": "2026-12-24T08:24",
+  "the-garden/Type%20A": "2026-12-24T08:24"
+ },
  "outbox": [],
  "places": {
   "Aalsterweg 125, Eindhoven": [
@@ -33,6 +36,6 @@
    false
   ]
  },
- "problem": "changed",
+ "problem": null,
  "started": true
 }
