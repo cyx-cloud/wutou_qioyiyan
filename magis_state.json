@@ -1,5 +1,6 @@
 {
  "available": {
+  "aalsterweg/24-14": "2026-12-24T12:24",
   "the-city/Shared%20Living%20Hub": "2026-12-24T08:24",
   "the-garden/Type%20A": "2026-12-24T08:24"
  },
@@ -8,6 +9,11 @@
   "Aalsterweg 125, Eindhoven": [
    51.4242961,
    5.4859375,
+   false
+  ],
+  "Aalsterweg 24, Eindhoven": [
+   51.4276891,
+   5.4864619,
    false
   ],
   "Boschdijk 26, Eindhoven": [
