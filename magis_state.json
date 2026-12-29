@@ -1,9 +1,11 @@
 {
  "available": {
+  "mister-x/9.20": "2026-12-29T09:44",
   "novum/2%20F711": "2026-12-29T08:34",
   "novum/272": "2026-12-28T12:24",
   "novum/276": "2026-12-28T08:44",
-  "the-city/Shared%20Living%20Hub": "2026-12-24T08:24"
+  "the-city/Shared%20Living%20Hub": "2026-12-24T08:24",
+  "the-rumour/14.31": "2026-12-29T09:44"
  },
  "outbox": [],
  "places": {
@@ -25,6 +27,11 @@
   "Europalaan 28, Eindhoven": [
    51.4576526,
    5.4794084,
+   false
+  ],
+  "Gasthuisring 14, Tilburg": [
+   51.5648041,
+   5.0775193,
    false
   ],
   "Professor Cobbenhagenlaan 11, Tilburg": [
